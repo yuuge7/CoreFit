@@ -21,6 +21,7 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen>
     with ActivityIndexListener {
   ActivityType _selectedType = ActivityType.walking;
+  bool _indoor = false;
 
   @override
   void initState() {
@@ -28,10 +29,18 @@ class _DashboardScreenState extends State<DashboardScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) => _recoverDraft());
   }
 
-  /// If the app was killed mid-recording, offer what was recorded for saving.
+  /// If the app was killed mid-recording, offer what was recorded for saving,
+  /// or carry on if it was an indoor workout.
   Future<void> _recoverDraft() async {
     final draft = DatabaseService.instance.loadDraft();
     if (draft == null || !mounted) return;
+    if (!draft.isFinished) {
+      TrackingService.instance.restore(draft);
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const TrackingScreen()),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Recovered an interrupted recording')),
     );
@@ -43,7 +52,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   Future<void> _start() async {
     final tracking = TrackingService.instance;
     try {
-      if (!await tracking.start(_selectedType)) return;
+      if (!await tracking.start(_selectedType, indoor: _indoor)) return;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -125,6 +134,32 @@ class _DashboardScreenState extends State<DashboardScreen>
                           ),
                       ],
                     ),
+                    const SizedBox(height: 16),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(
+                          value: false,
+                          icon: Icon(Icons.map_outlined),
+                          label: Text('Outdoor'),
+                        ),
+                        ButtonSegment(
+                          value: true,
+                          icon: Icon(Icons.home_work_outlined),
+                          label: Text('Indoor'),
+                        ),
+                      ],
+                      selected: {_indoor},
+                      onSelectionChanged: (s) =>
+                          setState(() => _indoor = s.first),
+                    ),
+                    if (_indoor) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'For a treadmill or stationary bike: times you without '
+                        'GPS, and you enter the distance at the end.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
                   ],
                 ),
               ),

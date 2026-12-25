@@ -37,7 +37,8 @@ class DatabaseService {
   /// Bumped when the export schema changes; import can migrate on it.
   /// v2: activities may hold a `gearIds` list. Records not saved since v1 still
   /// carry a single `gearId`; see [gearIdsFromJson].
-  static const exportSchemaVersion = 2;
+  /// v3: `indoor` activities, whose distance isn't derived from a track.
+  static const exportSchemaVersion = 3;
 
   late LazyBox<String> _activities;
   late Box<String> _index;
@@ -111,14 +112,18 @@ class DatabaseService {
   // --------------------------------------------------------- recording in progress
 
   /// Snapshots the recording in progress so it survives the app being killed.
-  /// Anything still open is closed as of now, so what [loadDraft] returns is
-  /// always a finished activity.
+  ///
+  /// An outdoor recording stops when the app does, so anything still open is
+  /// closed as of now. An indoor one is only a start time: it is stored open
+  /// and [loadDraft] returns it unfinished, ready to be continued.
   Future<void> saveDraft(Activity activity) {
-    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     final json = activity.toJson();
-    json['endTime'] ??= now;
-    for (final segment in json['segments'] as List<Map<String, dynamic>>) {
-      segment['end'] ??= now;
+    if (!activity.indoor) {
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      json['endTime'] ??= now;
+      for (final segment in json['segments'] as List<Map<String, dynamic>>) {
+        segment['end'] ??= now;
+      }
     }
     return _draft.put(_draftKey, jsonEncode(json));
   }

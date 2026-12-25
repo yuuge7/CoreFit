@@ -18,6 +18,7 @@ class Activity {
     required this.id,
     required this.type,
     required this.startTime,
+    this.indoor = false,
     this.endTime,
     List<ActivitySegment>? segments,
     this.distanceMeters = 0,
@@ -37,6 +38,10 @@ class Activity {
   /// a run); the GPS track doesn't depend on it.
   ActivityType type;
   final DateTime startTime;
+
+  /// Recorded without GPS (treadmill, stationary bike). There is no track, so
+  /// [distanceMeters] is whatever the user read off the machine.
+  final bool indoor;
   DateTime? endTime;
   final List<ActivitySegment> segments;
 
@@ -77,17 +82,30 @@ class Activity {
   /// pause/finish; not meant to run per GPS fix (live tracking will accumulate
   /// incrementally and only reconcile here).
   void recalculateStats() {
+    movingTimeSeconds = movingTime.inSeconds;
+    if (indoor) return;
     distanceMeters =
         segments.fold(0.0, (sum, s) => sum + s.distanceMeters);
-    movingTimeSeconds = movingTime.inSeconds;
     elevationGainMeters =
         segments.fold(0.0, (sum, s) => sum + s.elevationGainMeters);
+  }
+
+  /// Replaces the recorded timing with one block of [duration], for an
+  /// [indoor] workout whose timer was stopped too late.
+  void overrideMovingTime(Duration duration) {
+    final end = startTime.add(duration);
+    segments
+      ..clear()
+      ..add(ActivitySegment(startTime: startTime, endTime: end));
+    endTime = end;
+    recalculateStats();
   }
 
   ActivitySummary toSummary() => ActivitySummary(
         id: id,
         type: type,
         startTime: startTime,
+        indoor: indoor,
         distanceMeters: distanceMeters,
         movingTimeSeconds: movingTimeSeconds,
         elapsedTimeSeconds: elapsedTimeSeconds,
@@ -101,6 +119,7 @@ class Activity {
         'id': id,
         'type': type.toJson(),
         'startTime': startTime.toUtc().millisecondsSinceEpoch,
+        if (indoor) 'indoor': true,
         if (endTime != null)
           'endTime': endTime!.toUtc().millisecondsSinceEpoch,
         'segments': segments.map((s) => s.toJson()).toList(),
@@ -120,6 +139,7 @@ class Activity {
           json['startTime'] as int,
           isUtc: true,
         ),
+        indoor: json['indoor'] as bool? ?? false,
         endTime: json['endTime'] == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(

@@ -255,7 +255,53 @@ void main() {
     });
   });
 
+  group('Indoor activities', () {
+    final start = DateTime.utc(2026, 7, 11, 8);
+    Activity treadmill() => Activity(
+          id: 'i1',
+          type: ActivityType.running,
+          startTime: start,
+          indoor: true,
+          endTime: start.add(const Duration(minutes: 40)),
+          segments: [
+            ActivitySegment(
+              startTime: start,
+              endTime: start.add(const Duration(minutes: 40)),
+            ),
+          ],
+          distanceMeters: 5200,
+        );
+
+    test('the entered distance survives recalculating and saving', () {
+      final activity = treadmill()..recalculateStats();
+      expect(activity.distanceMeters, 5200);
+      expect(activity.movingTimeSeconds, 40 * 60);
+
+      final restored = Activity.fromJson(activity.toJson())..recalculateStats();
+      expect(restored.indoor, isTrue);
+      expect(restored.distanceMeters, 5200);
+      final summary = ActivitySummary.fromJson(activity.toSummary().toJson());
+      expect(summary.indoor, isTrue);
+      expect(summary.distanceMeters, 5200);
+    });
+
+    test('correcting the time replaces the recorded timing', () {
+      final activity = treadmill()
+        ..overrideMovingTime(const Duration(minutes: 30));
+      expect(activity.movingTimeSeconds, 30 * 60);
+      expect(activity.elapsedTimeSeconds, 30 * 60);
+      expect(activity.distanceMeters, 5200);
+    });
+  });
+
   group('Formatting', () {
+    test('decimals accept a comma and drop trailing zeros', () {
+      expect(Fmt.parseDecimal('5,25'), 5.25);
+      expect(Fmt.parseDecimal('1e999'), isNull);
+      expect(Fmt.decimal(100), '100');
+      expect(Fmt.decimal(2.5), '2.5');
+    });
+
     test('pace never shows 60 seconds', () {
       expect(Fmt.pace(299.7), '5:00 /km');
       expect(Fmt.pace(332), '5:32 /km');

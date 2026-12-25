@@ -41,6 +41,10 @@ enum TrackingState {
 /// the moment the stop began, so forgetting to pause costs nothing. The next
 /// segment starts where the user walked off.
 ///
+/// Indoor workouts (treadmill, stationary bike) use only the timer: no GPS, no
+/// permissions, no foreground service and no auto-pause. If Android kills the
+/// app meanwhile, [restore] picks the timer back up without losing time.
+///
 /// The recording lives in memory; a draft is written to disk every
 /// [_draftIntervalSeconds] and on every state change, so the OS (or a swipe
 /// in the recents screen) killing the app doesn't lose the workout.
@@ -141,11 +145,11 @@ class TrackingService extends ChangeNotifier {
 
   /// Returns false if a recording is already running or being started, e.g.
   /// by the first half of a double tap.
-  Future<bool> start(ActivityType type) async {
+  Future<bool> start(ActivityType type, {bool indoor = false}) async {
     if (_state != TrackingState.idle || _starting) return false;
     _starting = true;
     try {
-      await _ensurePermissions();
+      if (!indoor) await _ensurePermissions();
     } finally {
       _starting = false;
     }
@@ -155,6 +159,7 @@ class TrackingService extends ChangeNotifier {
       id: _uuid.v4(),
       type: type,
       startTime: now,
+      indoor: indoor,
       segments: [ActivitySegment(startTime: now)],
     );
     _liveDistance = 0;
@@ -162,11 +167,27 @@ class TrackingService extends ChangeNotifier {
     _fixes.clear();
     _state = TrackingState.recording;
 
-    _subscribe(type);
+    if (!indoor) _subscribe(type);
     _startTicker();
     _saveDraft(_activity!);
     notifyListeners();
     return true;
+  }
+
+  /// Continues an unfinished indoor workout from a previous run of the app.
+  void restore(Activity activity) {
+    if (_state != TrackingState.idle) return;
+    _activity = activity;
+    _liveDistance = 0;
+    _lastPoint = null;
+    _fixes.clear();
+    if (activity.segments.last.isActive) {
+      _state = TrackingState.recording;
+      _startTicker();
+    } else {
+      _state = TrackingState.paused;
+    }
+    notifyListeners();
   }
 
   void _subscribe(ActivityType type) {
@@ -304,15 +325,15 @@ class TrackingService extends ChangeNotifier {
   Future<void> resume() async {
     final activity = _activity;
     if (activity == null || (!isPaused && !isAutoPaused)) return;
-    final gpsOff = isPaused;
+    final wasPaused = isPaused;
     activity.segments.add(
       ActivitySegment(startTime: clock().toUtc()),
     );
     _lastPoint = null; // Break the distance chain across the pause gap.
     _fixes.clear();
     _state = TrackingState.recording;
-    if (gpsOff) {
-      _subscribe(activity.type);
+    if (wasPaused) {
+      if (!activity.indoor) _subscribe(activity.type);
       _startTicker();
     }
     _saveDraft(activity);

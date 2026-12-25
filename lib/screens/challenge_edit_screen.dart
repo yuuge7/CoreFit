@@ -5,6 +5,7 @@ import '../models/activity_type.dart';
 import '../models/challenge.dart';
 import '../services/database_service.dart';
 import '../utils/activity_ui.dart';
+import '../utils/format.dart';
 
 /// Create or edit a custom challenge.
 class ChallengeEditScreen extends StatefulWidget {
@@ -47,15 +48,10 @@ class _ChallengeEditScreenState extends State<ChallengeEditScreen> {
   /// Target is edited in friendly units (km / hours / count) and stored in
   /// base units (m / s / count).
   static String _displayTarget(Challenge c) => switch (c.metric) {
-        ChallengeMetric.distance => _trimmed(c.targetValue / 1000),
-        ChallengeMetric.movingTime => _trimmed(c.targetValue / 3600),
-        ChallengeMetric.activityCount => _trimmed(c.targetValue),
+        ChallengeMetric.distance => Fmt.decimal(c.targetValue / 1000),
+        ChallengeMetric.movingTime => Fmt.decimal(c.targetValue / 3600),
+        ChallengeMetric.activityCount => Fmt.decimal(c.targetValue),
       };
-
-  /// 50 → "50", 2.5 → "2.5". Must not round to whole units: saving an
-  /// untouched form would change the target.
-  static String _trimmed(double value) =>
-      value.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
 
   String get _targetUnit => switch (_metric) {
         ChallengeMetric.distance => 'km',
@@ -64,8 +60,8 @@ class _ChallengeEditScreenState extends State<ChallengeEditScreen> {
       };
 
   double? get _targetBaseUnits {
-    final raw = double.tryParse(_target.text.replaceAll(',', '.'));
-    if (raw == null || !raw.isFinite) return null;
+    final raw = Fmt.parseDecimal(_target.text);
+    if (raw == null) return null;
     final value = switch (_metric) {
       ChallengeMetric.distance => raw * 1000,
       ChallengeMetric.movingTime => raw * 3600,

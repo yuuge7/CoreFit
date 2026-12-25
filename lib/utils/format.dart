@@ -34,6 +34,16 @@ class Fmt {
   static String speed(double metersPerSecond) =>
       '${(metersPerSecond * 3.6).toStringAsFixed(1)} km/h';
 
+  /// 50 → "50", 2.5 → "2.5". For prefilling number fields.
+  static String decimal(double value) =>
+      value.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
+
+  /// Reads "2.5" or "2,5"; null if it isn't a finite number.
+  static double? parseDecimal(String text) {
+    final value = double.tryParse(text.trim().replaceAll(',', '.'));
+    return value != null && value.isFinite ? value : null;
+  }
+
   /// "132 m" elevation.
   static String elevation(double meters) => '${meters.round()} m';
 }

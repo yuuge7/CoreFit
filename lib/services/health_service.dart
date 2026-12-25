@@ -37,8 +37,11 @@ class HealthService {
     );
   }
 
-  static HealthWorkoutActivityType _workoutType(ActivityType type) =>
-      switch (type) {
+  // Health Connect has no indoor variant the plugin can write for the others.
+  static HealthWorkoutActivityType _workoutType(models.Activity activity) =>
+      switch (activity.type) {
+        ActivityType.running when activity.indoor =>
+          HealthWorkoutActivityType.RUNNING_TREADMILL,
         ActivityType.running => HealthWorkoutActivityType.RUNNING,
         ActivityType.walking => HealthWorkoutActivityType.WALKING,
         ActivityType.cycling => HealthWorkoutActivityType.BIKING,
@@ -54,10 +57,13 @@ class HealthService {
     try {
       if (!await ensureAuthorized()) return false;
       return await _health.writeWorkoutData(
-        activityType: _workoutType(activity.type),
+        activityType: _workoutType(activity),
         start: activity.startTime,
         end: end,
-        totalDistance: activity.distanceMeters.round(),
+        // An indoor workout may have no distance entered: unknown, not zero.
+        totalDistance: activity.indoor && activity.distanceMeters == 0
+            ? null
+            : activity.distanceMeters.round(),
         totalDistanceUnit: HealthDataUnit.METER,
         title: activity.title,
       );

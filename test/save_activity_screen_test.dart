@@ -75,6 +75,43 @@ void main() {
     expect(selected(tester, 'Backpack L2'), isTrue);
   });
 
+  testWidgets('indoor workouts take distance and time from the user',
+      (tester) async {
+    final activity = Activity(
+      id: 'treadmill',
+      type: ActivityType.running,
+      startTime: start,
+      indoor: true,
+    )..overrideMovingTime(const Duration(minutes: 40));
+    await open(tester, activity);
+    expect(find.text('40:00'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Distance'), 'five');
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    expect(find.textContaining('Enter the distance'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Distance'), '5,0');
+    await tester.enterText(find.widgetWithText(TextField, 'Min'), '25');
+    await tester.pump();
+    expect(find.text('5:00 /km'), findsOneWidget);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Save'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
+    final saved = db.allSummaries.firstWhere((s) => s.id == 'treadmill');
+    expect(saved.distanceMeters, 5000);
+    expect(saved.movingTimeSeconds, 25 * 60);
+    expect(saved.indoor, isTrue);
+  });
+
+  testWidgets('outdoor workouts have no distance field', (tester) async {
+    await open(tester, walk());
+    expect(find.widgetWithText(TextField, 'Distance'), findsNothing);
+  });
+
   testWidgets('back asks before throwing a recording away', (tester) async {
     await open(tester, walk());
     await tester.binding.handlePopRoute();

@@ -35,7 +35,8 @@ class _HistoryScreenState extends State<HistoryScreen>
                   ),
                   title: Text(s.title),
                   subtitle: Text(
-                    DateFormat('d MMM yyyy').format(s.startTime.toLocal()),
+                    DateFormat('d MMM yyyy').format(s.startTime.toLocal()) +
+                        (s.indoor ? ' · Indoor' : ''),
                   ),
                   trailing: Column(
                     mainAxisAlignment: MainAxisAlignment.center,

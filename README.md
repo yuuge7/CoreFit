@@ -9,7 +9,11 @@ no analytics — every byte stays on the device.
 - **Live GPS tracking** on an OpenStreetMap map (`flutter_map`, no API keys)
   with pause/resume. Distance and time only accumulate while actually
   recording — pause models a structural gap, not a UI flag.
-- **Auto-pause** (on by default): standing still for 90 seconds ends the
+- **Indoor mode** for treadmills and stationary bikes: times the workout
+  without GPS or location permission. Enter the distance from the machine when
+  saving (the time can be corrected too); pace, stats, challenges and gear then
+  work as usual.
+- **Auto-pause** (on by default, outdoor only): standing still for 90 seconds ends the
   segment at the moment the stop began and resumes when you walk off, so a
   forgotten pause at a shop doesn't touch your stats. A lost GPS signal in a
   tunnel is recognised and still counts.

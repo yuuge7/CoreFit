@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../models/activity.dart';
 import '../services/tracking_service.dart';
 import '../utils/activity_ui.dart';
 import '../utils/format.dart';
@@ -53,7 +54,8 @@ class _TrackingScreenState extends State<TrackingScreen> {
 
   Future<void> _finish() async {
     final tracking = TrackingService.instance;
-    if (tracking.distanceMeters < 10) {
+    final indoor = tracking.activity?.indoor ?? false;
+    if (!indoor && tracking.distanceMeters < 10) {
       final choice = await showDialog<_ShortActivityChoice>(
         context: context,
         builder: (context) => AlertDialog(
@@ -136,6 +138,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
         builder: (context, _) {
           final activity = tracking.activity;
           final type = activity?.type;
+          final indoor = activity?.indoor ?? false;
           final stopped = tracking.isPaused || tracking.isAutoPaused;
           final last = tracking.lastPosition;
           final current =
@@ -143,7 +146,9 @@ class _TrackingScreenState extends State<TrackingScreen> {
 
           return Scaffold(
             appBar: AppBar(
-              title: Text(type?.label ?? 'Recording'),
+              title: Text(
+                '${indoor ? 'Indoor ' : ''}${type?.label ?? 'Recording'}',
+              ),
               backgroundColor: type?.color.withValues(alpha: 0.3),
             ),
             body: Flex(
@@ -154,72 +159,9 @@ class _TrackingScreenState extends State<TrackingScreen> {
               children: [
                 Expanded(
                   flex: 3,
-                  child: Stack(
-                    children: [
-                      FlutterMap(
-                        mapController: _mapController,
-                        options: MapOptions(
-                          initialCenter: current ?? _fallbackCenter,
-                          initialZoom: 16,
-                          minZoom: mapMinZoom,
-                          maxZoom: mapMaxZoom,
-                          interactionOptions:
-                              const InteractionOptions(flags: mapInteractionFlags),
-                          onMapReady: () {
-                            _mapReady = true;
-                            _follow();
-                          },
-                          onPositionChanged: (_, hasGesture) {
-                            if (hasGesture && _following) {
-                              setState(() => _following = false);
-                            }
-                          },
-                        ),
-                        children: [
-                          osmTileLayer(),
-                          routeLayer(
-                            routeOf(activity),
-                            type?.color ?? Colors.deepOrange,
-                          ),
-                          if (current != null)
-                            MarkerLayer(
-                              markers: [
-                                Marker(
-                                  point: current,
-                                  width: 20,
-                                  height: 20,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: Colors.blueAccent,
-                                      border: Border.all(color: Colors.white, width: 3),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          osmAttribution,
-                        ],
-                      ),
-                      Positioned(
-                        top: 8,
-                        right: 8,
-                        child: MapZoomControls(
-                          controller: _mapController,
-                          recenterTooltip: 'Follow my position',
-                          recenterIcon: _following
-                              ? Icons.my_location
-                              : Icons.location_searching,
-                          onRecenter: current == null
-                              ? null
-                              : () {
-                                  setState(() => _following = true);
-                                  _follow();
-                                },
-                        ),
-                      ),
-                    ],
-                  ),
+                  child: indoor
+                      ? const _IndoorHint()
+                      : _buildMap(activity, current),
                 ),
                 Expanded(
                   flex: 2,
@@ -236,9 +178,12 @@ class _TrackingScreenState extends State<TrackingScreen> {
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              tracking.isAutoPaused
-                                  ? 'AUTO-PAUSED — resumes when you move'
-                                  : 'PAUSED — GPS off, time not counting',
+                              switch ((tracking.isAutoPaused, indoor)) {
+                                (true, _) =>
+                                  'AUTO-PAUSED — resumes when you move',
+                                (_, true) => 'PAUSED — time not counting',
+                                _ => 'PAUSED — GPS off, time not counting',
+                              },
                             ),
                           ),
                         const Spacer(),
@@ -252,16 +197,19 @@ class _TrackingScreenState extends State<TrackingScreen> {
                               label: 'Time',
                               value: Fmt.duration(tracking.movingTimeSeconds),
                             ),
-                            (
-                              label: 'Distance',
-                              value: Fmt.distance(tracking.distanceMeters),
-                            ),
-                            (
-                              label: (type?.usesPace ?? true) ? 'Pace' : 'Speed',
-                              value: (type?.usesPace ?? true)
-                                  ? Fmt.pace(tracking.avgPaceSecondsPerKm)
-                                  : Fmt.speed(tracking.avgSpeedMps),
-                            ),
+                            if (!indoor) ...[
+                              (
+                                label: 'Distance',
+                                value: Fmt.distance(tracking.distanceMeters),
+                              ),
+                              (
+                                label:
+                                    (type?.usesPace ?? true) ? 'Pace' : 'Speed',
+                                value: (type?.usesPace ?? true)
+                                    ? Fmt.pace(tracking.avgPaceSecondsPerKm)
+                                    : Fmt.speed(tracking.avgSpeedMps),
+                              ),
+                            ],
                           ],
                         ),
                         const Spacer(),
@@ -295,6 +243,101 @@ class _TrackingScreenState extends State<TrackingScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildMap(Activity? activity, LatLng? current) {
+    return Stack(
+      children: [
+        FlutterMap(
+          mapController: _mapController,
+          options: MapOptions(
+            initialCenter: current ?? _fallbackCenter,
+            initialZoom: 16,
+            minZoom: mapMinZoom,
+            maxZoom: mapMaxZoom,
+            interactionOptions:
+                const InteractionOptions(flags: mapInteractionFlags),
+            onMapReady: () {
+              _mapReady = true;
+              _follow();
+            },
+            onPositionChanged: (_, hasGesture) {
+              if (hasGesture && _following) {
+                setState(() => _following = false);
+              }
+            },
+          ),
+          children: [
+            osmTileLayer(),
+            routeLayer(
+              routeOf(activity),
+              activity?.type.color ?? Colors.deepOrange,
+            ),
+            if (current != null)
+              MarkerLayer(
+                markers: [
+                  Marker(
+                    point: current,
+                    width: 20,
+                    height: 20,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.blueAccent,
+                        border: Border.all(color: Colors.white, width: 3),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            osmAttribution,
+          ],
+        ),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: MapZoomControls(
+            controller: _mapController,
+            recenterTooltip: 'Follow my position',
+            recenterIcon: _following
+                ? Icons.my_location
+                : Icons.location_searching,
+            onRecenter: current == null
+                ? null
+                : () {
+                    setState(() => _following = true);
+                    _follow();
+                  },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Takes the map's place when there is no GPS.
+class _IndoorHint extends StatelessWidget {
+  const _IndoorHint();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: Padding(
+        padding: EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.home_work_outlined, size: 64),
+            SizedBox(height: 16),
+            Text(
+              'Indoor workout, GPS is off.\n'
+              'Enter the distance when you finish.',
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
       ),
     );
   }

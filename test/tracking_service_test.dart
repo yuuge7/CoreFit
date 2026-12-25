@@ -10,6 +10,7 @@ import 'test_env.dart';
 
 class _FakeGps extends GeolocatorPlatform {
   LocationAccuracyStatus accuracy = LocationAccuracyStatus.precise;
+  LocationPermission permission = LocationPermission.whileInUse;
   int listeners = 0;
   late StreamController<Position> _positions;
 
@@ -17,12 +18,10 @@ class _FakeGps extends GeolocatorPlatform {
   Future<bool> isLocationServiceEnabled() async => true;
 
   @override
-  Future<LocationPermission> checkPermission() async =>
-      LocationPermission.whileInUse;
+  Future<LocationPermission> checkPermission() async => permission;
 
   @override
-  Future<LocationPermission> requestPermission() async =>
-      LocationPermission.whileInUse;
+  Future<LocationPermission> requestPermission() async => permission;
 
   @override
   Future<LocationAccuracyStatus> getLocationAccuracy() async => accuracy;
@@ -233,6 +232,45 @@ void main() {
       expect(tracking.isRecording, isTrue);
       expect((await tracking.finish())!.movingTimeSeconds, 680);
     });
+  });
+
+  group('indoor', () {
+    test('needs neither GPS nor location permission', () async {
+      gps.permission = LocationPermission.deniedForever;
+      expect(await tracking.start(ActivityType.running, indoor: true), isTrue);
+      await tracking.pause();
+      await tracking.resume();
+      expect(gps.listeners, 0);
+      expect((await tracking.finish())!.indoor, isTrue);
+    });
+
+    test('is never auto-paused', () async {
+      var now = DateTime.utc(2026, 7, 11, 8);
+      tracking.clock = () => now;
+      await tracking.start(ActivityType.running, indoor: true);
+      now = now.add(const Duration(minutes: 40));
+      expect((await tracking.finish())!.movingTimeSeconds, 40 * 60);
+    });
+
+    for (final paused in [false, true]) {
+      test('continues after the app was killed (paused: $paused)', () async {
+        var now = DateTime.now().subtract(const Duration(hours: 1));
+        tracking.clock = () => now;
+        await tracking.start(ActivityType.running, indoor: true);
+        now = now.add(const Duration(minutes: 10));
+        if (paused) await tracking.pause();
+        final draft = db.loadDraft()!;
+        await tracking.finish(); // stands in for the process dying
+
+        expect(draft.isFinished, isFalse);
+        tracking.restore(draft);
+        expect(tracking.isPaused, paused);
+        now = now.add(const Duration(minutes: 20));
+        final activity = (await tracking.finish())!;
+        expect(activity.movingTimeSeconds, (paused ? 10 : 30) * 60);
+        expect(gps.listeners, 0);
+      });
+    }
   });
 
   test('the draft follows the recording until it is discarded', () async {

@@ -85,8 +85,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             secondary: const Icon(Icons.motion_photos_paused_outlined),
             title: const Text('Auto-pause'),
             subtitle: const Text(
-              'Leaves out stops longer than 90 seconds. '
-              'Turn off for treadmill or indoor workouts.',
+              'Leaves out stops longer than 90 seconds in outdoor workouts',
             ),
             value: db.autoPauseEnabled,
             onChanged: (on) async {

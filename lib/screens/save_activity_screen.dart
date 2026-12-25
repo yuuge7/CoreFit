@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/activity.dart';
@@ -31,6 +32,12 @@ class SaveActivityScreen extends StatefulWidget {
 class _SaveActivityScreenState extends State<SaveActivityScreen> {
   late final TextEditingController _title;
   late final TextEditingController _description;
+
+  // Indoor workouts only: there is no track to derive these from.
+  late final TextEditingController _distance;
+  late final TextEditingController _minutes;
+  late final TextEditingController _seconds;
+
   late ActivityType _type;
   int _exertion = 5;
   bool _exertionSet = false;
@@ -43,6 +50,15 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
     final activity = widget.activity;
     _type = activity.type;
     _gearIds = {...activity.gearIds};
+    _distance = TextEditingController(
+      text: activity.distanceMeters > 0
+          ? Fmt.decimal(activity.distanceMeters / 1000)
+          : '',
+    );
+    _minutes =
+        TextEditingController(text: '${activity.movingTimeSeconds ~/ 60}');
+    _seconds =
+        TextEditingController(text: '${activity.movingTimeSeconds % 60}');
     if (widget.isEditing) {
       _title = TextEditingController(text: activity.title);
       _description = TextEditingController(text: activity.description);
@@ -62,7 +78,7 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
       >= 17 && < 21 => 'Evening',
       _ => 'Night',
     };
-    return '$part ${type.label}';
+    return '$part ${widget.activity.indoor ? 'Indoor ' : ''}${type.label}';
   }
 
   void _setType(ActivityType type) {
@@ -79,6 +95,9 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
   void dispose() {
     _title.dispose();
     _description.dispose();
+    _distance.dispose();
+    _minutes.dispose();
+    _seconds.dispose();
     super.dispose();
   }
 
@@ -125,9 +144,65 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
     setState(() => _gearIds.add(gear.id));
   }
 
+  /// The distance entered for an indoor workout; empty means none, null means
+  /// it can't be read.
+  double? get _enteredMeters {
+    if (_distance.text.trim().isEmpty) return 0;
+    final km = Fmt.parseDecimal(_distance.text);
+    return km == null || km < 0 ? null : km * 1000;
+  }
+
+  /// The time entered for an indoor workout.
+  Duration get _enteredTime => Duration(
+        minutes: int.tryParse(_minutes.text) ?? 0,
+        seconds: int.tryParse(_seconds.text) ?? 0,
+      );
+
+  Widget _numberField(
+    TextEditingController controller,
+    String label, {
+    String? suffix,
+    bool decimal = false,
+  }) =>
+      TextField(
+        controller: controller,
+        keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+        inputFormatters: [
+          if (!decimal) FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(decimal ? 8 : 4),
+        ],
+        decoration: InputDecoration(
+          labelText: label,
+          suffixText: suffix,
+          border: const OutlineInputBorder(),
+        ),
+        onChanged: (_) => setState(() {}),
+      );
+
   Future<void> _save() async {
-    setState(() => _saving = true);
     final activity = widget.activity;
+    if (activity.indoor) {
+      final meters = _enteredMeters;
+      final time = _enteredTime;
+      if (meters == null || time == Duration.zero) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              meters == null
+                  ? 'Enter the distance in km, like 5.2'
+                  : 'Enter how long the workout was',
+            ),
+          ),
+        );
+        return;
+      }
+      activity.distanceMeters = meters;
+      // Untouched, the recorded timing stays, pauses included.
+      if (time.inSeconds != activity.movingTimeSeconds) {
+        activity.overrideMovingTime(time);
+      }
+    }
+    setState(() => _saving = true);
     activity.type = _type;
     activity.title =
         _title.text.trim().isEmpty ? _defaultTitle(_type) : _title.text.trim();
@@ -214,6 +289,11 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
   }
 
   Widget _buildForm(BuildContext context, Activity activity, List<Gear> gear) {
+    final meters =
+        activity.indoor ? _enteredMeters ?? 0 : activity.distanceMeters;
+    final seconds = activity.indoor
+        ? _enteredTime.inSeconds
+        : activity.movingTimeSeconds;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.isEditing ? 'Edit activity' : 'Save activity'),
@@ -230,17 +310,17 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
                 stats: [
                   (
                     label: 'Distance',
-                    value: Fmt.distance(activity.distanceMeters),
+                    value: Fmt.distance(meters),
                   ),
                   (
                     label: 'Time',
-                    value: Fmt.duration(activity.movingTimeSeconds),
+                    value: Fmt.duration(seconds),
                   ),
                   (
                     label: _type.usesPace ? 'Pace' : 'Speed',
                     value: _type.usesPace
-                        ? Fmt.pace(activity.avgPaceSecondsPerKm)
-                        : Fmt.speed(activity.avgSpeedMps),
+                        ? Fmt.pace(meters > 0 ? seconds / (meters / 1000) : null)
+                        : Fmt.speed(seconds > 0 ? meters / seconds : 0),
                   ),
                 ],
               ),
@@ -263,6 +343,26 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
                 ),
             ],
           ),
+          if (activity.indoor) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: _numberField(
+                    _distance,
+                    'Distance',
+                    suffix: 'km',
+                    decimal: true,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: _numberField(_minutes, 'Min')),
+                const SizedBox(width: 12),
+                Expanded(child: _numberField(_seconds, 'Sec')),
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
           TextField(
             controller: _title,

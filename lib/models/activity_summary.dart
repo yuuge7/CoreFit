@@ -18,6 +18,7 @@ class ActivitySummary {
     required this.elapsedTimeSeconds,
     required this.elevationGainMeters,
     required this.title,
+    this.indoor = false,
     this.perceivedExertion,
     this.gearIds = const [],
   });
@@ -30,6 +31,7 @@ class ActivitySummary {
   final int elapsedTimeSeconds;
   final double elevationGainMeters;
   final String title;
+  final bool indoor;
 
   /// 1–10 slider value, if set on the save screen.
   final int? perceivedExertion;
@@ -52,6 +54,7 @@ class ActivitySummary {
         'elapsedTimeSeconds': elapsedTimeSeconds,
         'elevationGainMeters': elevationGainMeters,
         'title': title,
+        if (indoor) 'indoor': true,
         if (perceivedExertion != null) 'perceivedExertion': perceivedExertion,
         if (gearIds.isNotEmpty) 'gearIds': gearIds,
       };
@@ -69,6 +72,7 @@ class ActivitySummary {
         elapsedTimeSeconds: json['elapsedTimeSeconds'] as int,
         elevationGainMeters: (json['elevationGainMeters'] as num).toDouble(),
         title: json['title'] as String,
+        indoor: json['indoor'] as bool? ?? false,
         perceivedExertion: json['perceivedExertion'] as int?,
         gearIds: gearIdsFromJson(json),
       );

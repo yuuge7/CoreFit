@@ -128,7 +128,9 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           body: Flex(
             direction: landscape ? Axis.horizontal : Axis.vertical,
             children: [
-              if (landscape)
+              if (activity.indoor)
+                const SizedBox.shrink()
+              else if (landscape)
                 Expanded(child: map)
               else
                 SizedBox(height: 300, child: map),
@@ -142,7 +144,8 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                         const SizedBox(width: 8),
                         Text(
                           DateFormat('EEE, d MMM yyyy · HH:mm')
-                              .format(activity.startTime.toLocal()),
+                                  .format(activity.startTime.toLocal()) +
+                              (activity.indoor ? ' · Indoor' : ''),
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                       ],
@@ -161,7 +164,8 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                               ? Fmt.pace(activity.avgPaceSecondsPerKm)
                               : Fmt.speed(activity.avgSpeedMps),
                         ),
-                        _DetailStat('Elevation', Fmt.elevation(activity.elevationGainMeters)),
+                        if (!activity.indoor)
+                          _DetailStat('Elevation', Fmt.elevation(activity.elevationGainMeters)),
                         if (activity.perceivedExertion != null)
                           _DetailStat('Exertion', '${activity.perceivedExertion}/10'),
                         if (gearNames.isNotEmpty)
