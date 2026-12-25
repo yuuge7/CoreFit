@@ -2,6 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../models/activity_type.dart';
 
+/// For actions that end or delete something. The theme's own foreground is a
+/// dark tone that is unreadable on red.
+final ButtonStyle destructiveButtonStyle = FilledButton.styleFrom(
+  backgroundColor: Colors.red.shade700,
+  foregroundColor: Colors.white,
+);
+
 /// UI concerns for activity types live here so the models stay Flutter-free.
 extension ActivityTypeUi on ActivityType {
   IconData get icon => switch (this) {

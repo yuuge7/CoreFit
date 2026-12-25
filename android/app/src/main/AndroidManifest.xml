@@ -16,8 +16,11 @@
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE"/>
     <uses-permission android:name="android.permission.health.WRITE_DISTANCE"/>
 
+    <!-- No cloud backup: it would copy GPS tracks to Google's servers.
+         Moving to another phone goes through Settings > Export. -->
     <application
         android:label="CoreFit"
+        android:allowBackup="false"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

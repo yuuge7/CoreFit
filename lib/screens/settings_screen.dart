@@ -28,11 +28,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     setState(() => _busy = true);
-    final authorized = await HealthService.instance.ensureAuthorized();
-    await db.setHealthSyncEnabled(authorized);
-    setState(() => _busy = false);
-    if (!authorized) {
-      _toast('Health Connect permission not granted');
+    try {
+      final authorized = await HealthService.instance.ensureAuthorized();
+      await db.setHealthSyncEnabled(authorized);
+      if (!authorized) _toast('Health Connect permission not granted');
+    } catch (_) {
+      // Thrown when Health Connect isn't installed or needs an update.
+      _toast('Health Connect is not available on this device');
+    } finally {
+      setState(() => _busy = false);
     }
   }
 
@@ -40,7 +44,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _busy = true);
     try {
       final path = await ExportService.instance.exportToFile();
-      if (path != null) _toast('Exported to $path');
+      // The path is an opaque document id on Android; not worth showing.
+      if (path != null) _toast('Export saved');
     } catch (e) {
       _toast('Export failed: $e');
     } finally {

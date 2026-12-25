@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:latlong2/latlong.dart';
 
 import '../models/activity.dart';
 import '../services/database_service.dart';
@@ -33,7 +32,10 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
       ),
     );
     if (saved != true || !mounted) return;
-    setState(() => _activity = _load());
+    // Block body: setState rejects a callback that returns a Future.
+    setState(() {
+      _activity = _load();
+    });
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('Changes saved')));
   }
@@ -50,7 +52,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            style: destructiveButtonStyle,
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete'),
           ),
@@ -78,16 +80,32 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           );
         }
 
-        final route = [
-          for (final segment in activity.segments)
-            for (final p in segment.points) LatLng(p.latitude, p.longitude),
+        final route = routeOf(activity);
+        final gearNames = [
+          for (final g in DatabaseService.instance.allGear)
+            if (activity.gearIds.contains(g.id)) g.name,
         ];
-        final gearName = activity.gearId == null
-            ? null
-            : DatabaseService.instance.allGear
-                .where((g) => g.id == activity.gearId)
-                .map((g) => g.name)
-                .firstOrNull;
+
+        final landscape =
+            MediaQuery.orientationOf(context) == Orientation.landscape;
+        final map = route.isNotEmpty
+            ? RouteMap(
+                route: route,
+                color: activity.type.color,
+                onExpand: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => RouteMapScreen(
+                      title: activity.title,
+                      route: route,
+                      color: activity.type.color,
+                    ),
+                  ),
+                ),
+              )
+            : Container(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: const Center(child: Text('No GPS track')),
+              );
 
         return Scaffold(
           appBar: AppBar(
@@ -107,29 +125,13 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           ),
           // Map sits outside the scroll view so its pan/pinch gestures never
           // compete with list scrolling.
-          body: Column(
+          body: Flex(
+            direction: landscape ? Axis.horizontal : Axis.vertical,
             children: [
-              SizedBox(
-                height: 300,
-                child: route.length >= 2
-                    ? RouteMap(
-                        route: route,
-                        color: activity.type.color,
-                        onExpand: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => RouteMapScreen(
-                              title: activity.title,
-                              route: route,
-                              color: activity.type.color,
-                            ),
-                          ),
-                        ),
-                      )
-                    : Container(
-                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                        child: const Center(child: Text('No GPS track')),
-                      ),
-              ),
+              if (landscape)
+                Expanded(child: map)
+              else
+                SizedBox(height: 300, child: map),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.all(16),
@@ -162,7 +164,8 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                         _DetailStat('Elevation', Fmt.elevation(activity.elevationGainMeters)),
                         if (activity.perceivedExertion != null)
                           _DetailStat('Exertion', '${activity.perceivedExertion}/10'),
-                        if (gearName != null) _DetailStat('Gear', gearName),
+                        if (gearNames.isNotEmpty)
+                          _DetailStat('Gear', gearNames.join(', ')),
                       ],
                     ),
                     if (activity.description != null) ...[

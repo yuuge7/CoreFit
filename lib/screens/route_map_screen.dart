@@ -13,14 +13,17 @@ class RouteMapScreen extends StatelessWidget {
   });
 
   final String title;
-  final List<LatLng> route;
+  final List<List<LatLng>> route;
   final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(title)),
-      body: RouteMap(route: route, color: color),
+      body: SafeArea(
+        top: false,
+        child: RouteMap(route: route, color: color),
+      ),
     );
   }
 }

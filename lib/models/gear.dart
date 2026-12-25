@@ -1,9 +1,20 @@
 import 'activity_type.dart';
 
+/// Gear ids of a serialized activity or summary, without duplicates.
+///
+/// Records written before schema v2 hold a single `gearId` instead of the
+/// `gearIds` list; both are read so existing data needs no migration.
+List<String> gearIdsFromJson(Map<String, dynamic> json) {
+  final legacyId = json['gearId'] as String?;
+  final ids = json['gearIds'] as List<dynamic>? ?? [?legacyId];
+  return ids.cast<String>().toSet().toList();
+}
+
 /// A piece of equipment (shoes, bike, ...) that can be attached to activities.
 ///
 /// Activities reference gear by [id] only; total distance per gear is derived
-/// by summing matching activity summaries, so it never goes stale.
+/// by summing matching activity summaries, so it never goes stale. Every item
+/// used on an activity is credited with that activity's full distance.
 class Gear {
   Gear({
     required this.id,

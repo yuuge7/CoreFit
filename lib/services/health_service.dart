@@ -13,8 +13,10 @@ class HealthService {
   final Health _health = Health();
   bool _configured = false;
 
-  static const _types = [HealthDataType.WORKOUT];
-  static const _permissions = [HealthDataAccess.WRITE];
+  // A workout is written together with its distance record, and Health Connect
+  // rejects the whole batch unless both permissions were granted.
+  static const _types = [HealthDataType.WORKOUT, HealthDataType.DISTANCE_DELTA];
+  static const _permissions = [HealthDataAccess.WRITE, HealthDataAccess.WRITE];
 
   Future<void> _configure() async {
     if (_configured) return;

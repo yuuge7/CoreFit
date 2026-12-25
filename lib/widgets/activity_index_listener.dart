@@ -9,12 +9,12 @@ mixin ActivityIndexListener<T extends StatefulWidget> on State<T> {
   @override
   void initState() {
     super.initState();
-    DatabaseService.instance.activityIndexChanged.addListener(_onIndexChanged);
+    DatabaseService.instance.dataChanged.addListener(_onIndexChanged);
   }
 
   @override
   void dispose() {
-    DatabaseService.instance.activityIndexChanged
+    DatabaseService.instance.dataChanged
         .removeListener(_onIndexChanged);
     super.dispose();
   }

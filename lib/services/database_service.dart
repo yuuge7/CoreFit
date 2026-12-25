@@ -31,15 +31,20 @@ class DatabaseService {
   static const _challengesBoxName = 'challenges';
   static const _gearBoxName = 'gear';
   static const _settingsBoxName = 'settings';
+  static const _draftBoxName = 'draft';
+  static const _draftKey = 'current';
 
   /// Bumped when the export schema changes; import can migrate on it.
-  static const exportSchemaVersion = 1;
+  /// v2: activities may hold a `gearIds` list. Records not saved since v1 still
+  /// carry a single `gearId`; see [gearIdsFromJson].
+  static const exportSchemaVersion = 2;
 
   late LazyBox<String> _activities;
   late Box<String> _index;
   late Box<String> _challenges;
   late Box<String> _gear;
   late Box<String> _settings;
+  late Box<String> _draft;
 
   bool _initialized = false;
 
@@ -52,15 +57,37 @@ class DatabaseService {
     _challenges = await Hive.openBox<String>(_challengesBoxName);
     _gear = await Hive.openBox<String>(_gearBoxName);
     _settings = await Hive.openBox<String>(_settingsBoxName);
+    _draft = await Hive.openBox<String>(
+      _draftBoxName,
+      // Rewritten every few seconds while recording, and Hive only appends:
+      // compact early so a long workout doesn't pile up stale copies.
+      compactionStrategy: (_, deletedEntries) => deletedEntries > 10,
+    );
     _seedDefaultChallenges();
+    await _repairIndex();
     _initialized = true;
+  }
+
+  /// The two activity boxes are written one after the other, so a crash in
+  /// between leaves an activity without a summary (or the reverse).
+  Future<void> _repairIndex() async {
+    for (final key in _activities.keys.toList()) {
+      if (_index.containsKey(key)) continue;
+      final activity = await getActivity(key as String);
+      if (activity == null) continue;
+      await _index.put(key, jsonEncode(activity.toSummary().toJson()));
+    }
+    await _index.deleteAll(
+      _index.keys.where((key) => !_activities.containsKey(key)).toList(),
+    );
   }
 
   // ---------------------------------------------------------------- activities
 
-  /// Notifies on every summary write or delete, i.e. any activity save,
+  /// Notifies on every summary or challenge write or delete, i.e. any save,
   /// edit, delete or import. One shared instance so listeners can detach.
-  late final Listenable activityIndexChanged = _index.listenable();
+  late final Listenable dataChanged =
+      Listenable.merge([_index.listenable(), _challenges.listenable()]);
 
   /// Persists the full activity and refreshes its summary in the index.
   Future<void> saveActivity(Activity activity) async {
@@ -79,6 +106,31 @@ class DatabaseService {
   Future<void> deleteActivity(String id) async {
     await _activities.delete(id);
     await _index.delete(id);
+  }
+
+  // --------------------------------------------------------- recording in progress
+
+  /// Snapshots the recording in progress so it survives the app being killed.
+  /// Anything still open is closed as of now, so what [loadDraft] returns is
+  /// always a finished activity.
+  Future<void> saveDraft(Activity activity) {
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final json = activity.toJson();
+    json['endTime'] ??= now;
+    for (final segment in json['segments'] as List<Map<String, dynamic>>) {
+      segment['end'] ??= now;
+    }
+    return _draft.put(_draftKey, jsonEncode(json));
+  }
+
+  Future<void> clearDraft() => _draft.delete(_draftKey);
+
+  /// The recording that was interrupted by the app being killed, if any.
+  Activity? loadDraft() {
+    final raw = _draft.get(_draftKey);
+    if (raw == null) return null;
+    return Activity.fromJson(jsonDecode(raw) as Map<String, dynamic>)
+      ..recalculateStats();
   }
 
   /// All summaries, newest first.
@@ -137,9 +189,11 @@ class DatabaseService {
 
   // ---------------------------------------------------------------------- gear
 
+  /// All gear, alphabetically.
   List<Gear> get allGear => _gear.values
       .map((raw) => Gear.fromJson(jsonDecode(raw) as Map<String, dynamic>))
-      .toList();
+      .toList()
+    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
   Future<void> saveGear(Gear gear) =>
       _gear.put(gear.id, jsonEncode(gear.toJson()));
@@ -155,8 +209,7 @@ class DatabaseService {
 
   // ------------------------------------------------------------- export/import
 
-  /// Serializes the entire database into one JSON-encodable map. A later
-  /// phase writes this to Downloads; the data layer is already complete.
+  /// Serializes the entire database into one JSON-encodable map.
   Future<Map<String, dynamic>> exportData() async {
     final activities = <Map<String, dynamic>>[];
     for (final key in _activities.keys) {
@@ -177,44 +230,63 @@ class DatabaseService {
   /// Merges an export back in. Records win by id (imported data overwrites
   /// local records with the same id, everything else is untouched), so
   /// importing the same file twice is harmless.
+  ///
+  /// Everything is parsed before anything is written, so a damaged file
+  /// throws [FormatException] and leaves the database as it was.
   Future<ImportResult> importData(Map<String, dynamic> data) async {
-    final version = data['schemaVersion'] as int? ?? 1;
-    if (version > exportSchemaVersion) {
-      throw FormatException(
-        'Export schema v$version is newer than this app supports '
-        '(v$exportSchemaVersion).',
-      );
+    if (!data.containsKey('activities') &&
+        !data.containsKey('challenges') &&
+        !data.containsKey('gear')) {
+      throw const FormatException('Not a CoreFit export file.');
     }
 
-    var activityCount = 0;
-    for (final entry in data['activities'] as List<dynamic>? ?? []) {
-      final activity =
-          Activity.fromJson(Map<String, dynamic>.from(entry as Map));
-      await saveActivity(activity);
-      activityCount++;
+    final List<Activity> activities;
+    final List<Challenge> challenges;
+    final List<Gear> gear;
+    try {
+      final version = data['schemaVersion'] as int? ?? 1;
+      if (version > exportSchemaVersion) {
+        throw FormatException(
+          'Export schema v$version is newer than this app supports '
+          '(v$exportSchemaVersion).',
+        );
+      }
+      activities = _parseAll(data['activities'], Activity.fromJson);
+      challenges = _parseAll(data['challenges'], Challenge.fromJson);
+      gear = _parseAll(data['gear'], Gear.fromJson);
+      // Missing fields surface as a TypeError, unknown enum names as an
+      // ArgumentError. Both mean the same thing here: the file is damaged.
+    } on Error {
+      throw const FormatException('The file is damaged or incomplete.');
     }
 
-    var challengeCount = 0;
-    for (final entry in data['challenges'] as List<dynamic>? ?? []) {
-      final challenge =
-          Challenge.fromJson(Map<String, dynamic>.from(entry as Map));
+    // Gear and challenges first: activity writes are what make the open tabs
+    // rebuild, and by then everything they refer to should exist.
+    for (final item in gear) {
+      await saveGear(item);
+    }
+    for (final challenge in challenges) {
       await saveChallenge(challenge);
-      challengeCount++;
     }
-
-    var gearCount = 0;
-    for (final entry in data['gear'] as List<dynamic>? ?? []) {
-      final gear = Gear.fromJson(Map<String, dynamic>.from(entry as Map));
-      await saveGear(gear);
-      gearCount++;
+    for (final activity in activities) {
+      await saveActivity(activity);
     }
 
     return ImportResult(
-      activities: activityCount,
-      challenges: challengeCount,
-      gear: gearCount,
+      activities: activities.length,
+      challenges: challenges.length,
+      gear: gear.length,
     );
   }
+
+  static List<T> _parseAll<T>(
+    Object? entries,
+    T Function(Map<String, dynamic>) fromJson,
+  ) =>
+      [
+        for (final entry in entries as List<dynamic>? ?? [])
+          fromJson(Map<String, dynamic>.from(entry as Map)),
+      ];
 }
 
 class ImportResult {

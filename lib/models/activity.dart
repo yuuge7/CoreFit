@@ -1,6 +1,7 @@
 import 'activity_segment.dart';
 import 'activity_summary.dart';
 import 'activity_type.dart';
+import 'gear.dart';
 
 /// A recorded workout.
 ///
@@ -25,8 +26,9 @@ class Activity {
     String? title,
     this.description,
     this.perceivedExertion,
-    this.gearId,
+    List<String>? gearIds,
   })  : segments = segments ?? [],
+        gearIds = gearIds ?? [],
         title = title ?? '${type.label} activity';
 
   final String id;
@@ -50,10 +52,16 @@ class Activity {
   /// 1–10, null until set on the save screen.
   int? perceivedExertion;
 
-  /// References a [Gear.id]; gear itself lives in its own box.
-  String? gearId;
+  /// References to [Gear.id]s; gear itself lives in its own box. An activity
+  /// can use several items at once (shoes plus one or more backpacks).
+  List<String> gearIds;
 
   bool get isFinished => endTime != null;
+
+  /// Time spent inside segments. Summed before truncating to seconds, so a
+  /// workout with many pauses doesn't lose a fraction at each one.
+  Duration get movingTime =>
+      segments.fold(Duration.zero, (sum, s) => sum + s.duration);
 
   /// Wall-clock duration including paused time.
   int get elapsedTimeSeconds =>
@@ -71,8 +79,7 @@ class Activity {
   void recalculateStats() {
     distanceMeters =
         segments.fold(0.0, (sum, s) => sum + s.distanceMeters);
-    movingTimeSeconds =
-        segments.fold(0, (sum, s) => sum + s.duration.inSeconds);
+    movingTimeSeconds = movingTime.inSeconds;
     elevationGainMeters =
         segments.fold(0.0, (sum, s) => sum + s.elevationGainMeters);
   }
@@ -87,7 +94,7 @@ class Activity {
         elevationGainMeters: elevationGainMeters,
         title: title,
         perceivedExertion: perceivedExertion,
-        gearId: gearId,
+        gearIds: List.unmodifiable(gearIds),
       );
 
   Map<String, dynamic> toJson() => {
@@ -103,7 +110,7 @@ class Activity {
         'title': title,
         if (description != null) 'description': description,
         if (perceivedExertion != null) 'perceivedExertion': perceivedExertion,
-        if (gearId != null) 'gearId': gearId,
+        if (gearIds.isNotEmpty) 'gearIds': gearIds,
       };
 
   factory Activity.fromJson(Map<String, dynamic> json) => Activity(
@@ -130,6 +137,6 @@ class Activity {
         title: json['title'] as String?,
         description: json['description'] as String?,
         perceivedExertion: json['perceivedExertion'] as int?,
-        gearId: json['gearId'] as String?,
+        gearIds: gearIdsFromJson(json),
       );
 }

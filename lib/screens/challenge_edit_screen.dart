@@ -22,6 +22,7 @@ class _ChallengeEditScreenState extends State<ChallengeEditScreen> {
   ActivityType? _type;
   ChallengeMetric _metric = ChallengeMetric.distance;
   ChallengeTimeframe _timeframe = ChallengeTimeframe.monthly;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -46,12 +47,15 @@ class _ChallengeEditScreenState extends State<ChallengeEditScreen> {
   /// Target is edited in friendly units (km / hours / count) and stored in
   /// base units (m / s / count).
   static String _displayTarget(Challenge c) => switch (c.metric) {
-        ChallengeMetric.distance =>
-          (c.targetValue / 1000).toStringAsFixed(0),
-        ChallengeMetric.movingTime =>
-          (c.targetValue / 3600).toStringAsFixed(0),
-        ChallengeMetric.activityCount => c.targetValue.toStringAsFixed(0),
+        ChallengeMetric.distance => _trimmed(c.targetValue / 1000),
+        ChallengeMetric.movingTime => _trimmed(c.targetValue / 3600),
+        ChallengeMetric.activityCount => _trimmed(c.targetValue),
       };
+
+  /// 50 → "50", 2.5 → "2.5". Must not round to whole units: saving an
+  /// untouched form would change the target.
+  static String _trimmed(double value) =>
+      value.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
 
   String get _targetUnit => switch (_metric) {
         ChallengeMetric.distance => 'km',
@@ -61,15 +65,17 @@ class _ChallengeEditScreenState extends State<ChallengeEditScreen> {
 
   double? get _targetBaseUnits {
     final raw = double.tryParse(_target.text.replaceAll(',', '.'));
-    if (raw == null || raw <= 0) return null;
-    return switch (_metric) {
+    if (raw == null || !raw.isFinite) return null;
+    final value = switch (_metric) {
       ChallengeMetric.distance => raw * 1000,
       ChallengeMetric.movingTime => raw * 3600,
-      ChallengeMetric.activityCount => raw,
+      ChallengeMetric.activityCount => raw.roundToDouble(),
     };
+    return value > 0 ? value : null;
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final target = _targetBaseUnits;
     final title = _title.text.trim();
     if (title.isEmpty || target == null) {
@@ -79,10 +85,13 @@ class _ChallengeEditScreenState extends State<ChallengeEditScreen> {
       return;
     }
 
+    // A second tap would create a duplicate and pop one screen too many.
+    _saving = true;
     final existing = widget.existing;
     final challenge = Challenge(
       id: existing?.id ?? const Uuid().v4(),
       title: title,
+      description: existing?.description,
       activityType: _type,
       metric: _metric,
       targetValue: target,

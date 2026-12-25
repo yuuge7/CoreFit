@@ -1,3 +1,4 @@
+import '../utils/dates.dart';
 import 'activity_summary.dart';
 import 'activity_type.dart';
 
@@ -94,9 +95,7 @@ class Challenge {
     final local = reference.toLocal();
     switch (timeframe) {
       case ChallengeTimeframe.weekly:
-        final monday = DateTime(local.year, local.month, local.day)
-            .subtract(Duration(days: local.weekday - 1));
-        return (start: monday, end: monday.add(const Duration(days: 7)));
+        return weekBounds(local);
       case ChallengeTimeframe.monthly:
         return (
           start: DateTime(local.year, local.month),

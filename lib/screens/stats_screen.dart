@@ -8,6 +8,7 @@ import '../services/database_service.dart';
 import '../utils/activity_ui.dart';
 import '../utils/format.dart';
 import '../widgets/activity_index_listener.dart';
+import '../widgets/stat_row.dart';
 
 enum _StatsMode { month, year }
 
@@ -161,13 +162,12 @@ class _StatsScreenState extends State<StatsScreen>
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _TotalStat('Distance', Fmt.distance(totalDistance)),
-                  _TotalStat('Time', Fmt.duration(totalTime)),
-                  _TotalStat('Elevation', Fmt.elevation(totalElevation)),
-                  _TotalStat('Count', '${summaries.length}'),
+              child: StatRow(
+                stats: [
+                  (label: 'Distance', value: Fmt.distance(totalDistance)),
+                  (label: 'Time', value: Fmt.duration(totalTime)),
+                  (label: 'Elevation', value: Fmt.elevation(totalElevation)),
+                  (label: 'Count', value: '${summaries.length}'),
                 ],
               ),
             ),
@@ -211,6 +211,8 @@ class _DistanceChart extends StatelessWidget {
     const monthLabels = [
       'J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D', // ignore: require_trailing_commas
     ];
+    // Room for the axis labels has to grow with the system font size.
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
     return BarChart(
       BarChartData(
         alignment: BarChartAlignment.spaceAround,
@@ -219,12 +221,27 @@ class _DistanceChart extends StatelessWidget {
         titlesData: FlTitlesData(
           topTitles: const AxisTitles(),
           rightTitles: const AxisTitles(),
-          leftTitles: const AxisTitles(
-            sideTitles: SideTitles(showTitles: true, reservedSize: 36),
+          leftTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 44 * textScale,
+              // The top of the axis is the tallest bar, not a round number;
+              // its label would collide with the one below it.
+              maxIncluded: false,
+              getTitlesWidget: (value, meta) => SideTitleWidget(
+                meta: meta,
+                child: Text(
+                  meta.formattedValue,
+                  style: Theme.of(context).textTheme.bodySmall,
+                  softWrap: false,
+                ),
+              ),
+            ),
           ),
           bottomTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
+              reservedSize: 22 * textScale,
               getTitlesWidget: (value, meta) {
                 final i = value.toInt();
                 final label = switch (mode) {
@@ -267,23 +284,6 @@ class _DistanceChart extends StatelessWidget {
             ),
         ],
       ),
-    );
-  }
-}
-
-class _TotalStat extends StatelessWidget {
-  const _TotalStat(this.label, this.value);
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(value, style: Theme.of(context).textTheme.titleMedium),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-      ],
     );
   }
 }

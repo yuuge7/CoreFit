@@ -17,7 +17,7 @@ class GearScreen extends StatefulWidget {
 class _GearScreenState extends State<GearScreen> {
   /// Lifetime distance per gear, derived from the summary index.
   double _distanceFor(String gearId) => DatabaseService.instance.allSummaries
-      .where((s) => s.gearId == gearId)
+      .where((s) => s.gearIds.contains(gearId))
       .fold(0.0, (sum, s) => sum + s.distanceMeters);
 
   Future<void> _edit([Gear? existing]) async {
@@ -28,6 +28,7 @@ class _GearScreenState extends State<GearScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
+          scrollable: true,
           title: Text(existing == null ? 'New gear' : 'Edit gear'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -85,13 +86,12 @@ class _GearScreenState extends State<GearScreen> {
       ..clear()
       ..addAll(types);
     await DatabaseService.instance.saveGear(gear);
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
-    final gear = DatabaseService.instance.allGear
-      ..sort((a, b) => a.name.compareTo(b.name));
+    final gear = DatabaseService.instance.allGear;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Gear')),
@@ -130,7 +130,7 @@ class _GearScreenState extends State<GearScreen> {
                       onPressed: () async {
                         g.retired = !g.retired;
                         await DatabaseService.instance.saveGear(g);
-                        setState(() {});
+                        if (mounted) setState(() {});
                       },
                     ),
                   ),

@@ -13,8 +13,9 @@ no analytics — every byte stays on the device.
   while paused, and background tracking via geolocator's Android foreground
   service (exists only while recording).
 - **Post-activity save screen**: activity type, title, notes, perceived
-  exertion (1–10), gear used. Saved activities can be edited later from their
-  detail screen (same fields; the GPS track is never modified).
+  exertion (1–10), and any number of gear items (e.g. two backpacks). Saved
+  activities can be edited later from their detail screen (same fields; the
+  GPS track is never modified).
 - **Zoomable route maps**: pinch, drag, double-tap or +/− buttons on the
   activity detail map, with fit-to-route and a full-screen view.
 - **Stats tab** (`fl_chart`): monthly and yearly views with Previous/Next
@@ -22,11 +23,15 @@ no analytics — every byte stays on the device.
 - **Challenges**: weekly/monthly/yearly goals over distance, moving time, or
   activity count. Built-in defaults plus fully custom ones. Progress is always
   derived from activity history, never stored, so it can't desync.
-- **Gear tracking** with lifetime distance per item.
+- **Gear tracking** with lifetime distance per item. Every item used on an
+  activity is credited with its full distance.
+- **Interrupted recordings are recovered**: if Android kills the app
+  mid-workout, the next launch opens the save screen with what was recorded.
 - **Health Connect sync** (`health` package): completed workouts are written
   as exercise sessions. Write-only, opt-in.
 - **Data ownership**: one-file JSON export/import of the entire database via
-  the system file dialog.
+  the system file dialog. Android's cloud backup is switched off, so export
+  before moving to another phone.
 
 ## Architecture
 

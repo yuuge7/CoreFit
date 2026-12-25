@@ -8,6 +8,7 @@ import '../services/database_service.dart';
 import '../services/health_service.dart';
 import '../utils/activity_ui.dart';
 import '../utils/format.dart';
+import '../widgets/stat_row.dart';
 
 /// Post-activity save screen: title, notes, perceived exertion, gear.
 ///
@@ -33,7 +34,7 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
   late ActivityType _type;
   int _exertion = 5;
   bool _exertionSet = false;
-  String? _gearId;
+  late final Set<String> _gearIds;
   bool _saving = false;
 
   @override
@@ -41,12 +42,12 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
     super.initState();
     final activity = widget.activity;
     _type = activity.type;
+    _gearIds = {...activity.gearIds};
     if (widget.isEditing) {
       _title = TextEditingController(text: activity.title);
       _description = TextEditingController(text: activity.description);
       _exertionSet = activity.perceivedExertion != null;
       _exertion = activity.perceivedExertion ?? 5;
-      _gearId = activity.gearId;
     } else {
       _title = TextEditingController(text: _defaultTitle(_type));
       _description = TextEditingController();
@@ -84,7 +85,8 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
   /// Active gear for the chosen type, plus whatever is already selected —
   /// an edited activity may reference gear that's since been retired.
   List<Gear> get _availableGear => DatabaseService.instance.allGear
-      .where((g) => g.id == _gearId || (!g.retired && g.appliesTo(_type)))
+      .where((g) =>
+          _gearIds.contains(g.id) || (!g.retired && g.appliesTo(_type)))
       .toList();
 
   Future<void> _addGear() async {
@@ -111,14 +113,16 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
       ),
     );
     if (name == null || name.isEmpty) return;
+    // Offered for every activity type: a backpack added on a walk is just as
+    // likely to come along on a run. Settings > Manage gear can narrow it.
     final gear = Gear(
       id: const Uuid().v4(),
       name: name,
       createdAt: DateTime.now().toUtc(),
-      activityTypes: {_type},
     );
     await DatabaseService.instance.saveGear(gear);
-    setState(() => _gearId = gear.id);
+    if (!mounted) return;
+    setState(() => _gearIds.add(gear.id));
   }
 
   Future<void> _save() async {
@@ -130,10 +134,18 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
     activity.description =
         _description.text.trim().isEmpty ? null : _description.text.trim();
     activity.perceivedExertion = _exertionSet ? _exertion : null;
-    activity.gearId = _gearId;
+    activity.gearIds = _gearIds.toList();
 
     final db = DatabaseService.instance;
-    await db.saveActivity(activity);
+    try {
+      await db.saveActivity(activity);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Could not save: $e')));
+      return;
+    }
 
     // Health Connect is write-only from here and already holds the original
     // session; re-syncing an edit would create a duplicate.
@@ -141,6 +153,8 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
       if (mounted) Navigator.of(context).pop(true);
       return;
     }
+
+    await db.clearDraft();
 
     var healthOk = true;
     if (db.healthSyncEnabled) {
@@ -172,14 +186,16 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
             child: const Text('Keep'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            style: destructiveButtonStyle,
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Discard'),
           ),
         ],
       ),
     );
-    if (confirm == true && mounted) Navigator.of(context).pop();
+    if (confirm != true) return;
+    await DatabaseService.instance.clearDraft();
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -187,6 +203,17 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
     final activity = widget.activity;
     final gear = _availableGear;
 
+    // Going back from a new recording would throw it away, so it asks first.
+    return PopScope(
+      canPop: widget.isEditing,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_saving) _discard();
+      },
+      child: _buildForm(context, activity, gear),
+    );
+  }
+
+  Widget _buildForm(BuildContext context, Activity activity, List<Gear> gear) {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.isEditing ? 'Edit activity' : 'Save activity'),
@@ -198,15 +225,20 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  Icon(_type.icon, color: _type.color, size: 32),
-                  _SummaryStat('Distance', Fmt.distance(activity.distanceMeters)),
-                  _SummaryStat('Time', Fmt.duration(activity.movingTimeSeconds)),
-                  _SummaryStat(
-                    _type.usesPace ? 'Pace' : 'Speed',
-                    _type.usesPace
+              child: StatRow(
+                leading: Icon(_type.icon, color: _type.color, size: 32),
+                stats: [
+                  (
+                    label: 'Distance',
+                    value: Fmt.distance(activity.distanceMeters),
+                  ),
+                  (
+                    label: 'Time',
+                    value: Fmt.duration(activity.movingTimeSeconds),
+                  ),
+                  (
+                    label: _type.usesPace ? 'Pace' : 'Speed',
+                    value: _type.usesPace
                         ? Fmt.pace(activity.avgPaceSecondsPerKm)
                         : Fmt.speed(activity.avgSpeedMps),
                   ),
@@ -276,26 +308,25 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
             }),
           ),
           const SizedBox(height: 16),
-          Row(
+          Text(
+            'Gear (pick everything you used)',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
             children: [
-              Expanded(
-                child: DropdownButtonFormField<String?>(
-                  initialValue: _gearId,
-                  decoration: const InputDecoration(
-                    labelText: 'Gear',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('None')),
-                    for (final g in gear)
-                      DropdownMenuItem(value: g.id, child: Text(g.name)),
-                  ],
-                  onChanged: (v) => setState(() => _gearId = v),
+              for (final g in gear)
+                FilterChip(
+                  label: Text(g.name),
+                  selected: _gearIds.contains(g.id),
+                  onSelected: (on) => setState(() {
+                    on ? _gearIds.add(g.id) : _gearIds.remove(g.id);
+                  }),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Add gear',
-                icon: const Icon(Icons.add),
+              ActionChip(
+                avatar: const Icon(Icons.add, size: 18),
+                label: const Text('Add gear'),
                 onPressed: _addGear,
               ),
             ],
@@ -315,23 +346,6 @@ class _SaveActivityScreenState extends State<SaveActivityScreen> {
           ],
         ],
       ),
-    );
-  }
-}
-
-class _SummaryStat extends StatelessWidget {
-  const _SummaryStat(this.label, this.value);
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(value, style: Theme.of(context).textTheme.titleMedium),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-      ],
     );
   }
 }

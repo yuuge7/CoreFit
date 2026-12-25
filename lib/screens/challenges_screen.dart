@@ -16,14 +16,11 @@ class ChallengesScreen extends StatefulWidget {
 
 class _ChallengesScreenState extends State<ChallengesScreen>
     with ActivityIndexListener {
-  Future<void> _openEditor([Challenge? existing]) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ChallengeEditScreen(existing: existing),
-      ),
-    );
-    setState(() {});
-  }
+  Future<void> _openEditor([Challenge? existing]) => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChallengeEditScreen(existing: existing),
+        ),
+      );
 
   Future<void> _remove(Challenge challenge) async {
     final isCustom = challenge.isCustom;
@@ -50,7 +47,6 @@ class _ChallengesScreenState extends State<ChallengesScreen>
     );
     if (confirm != true) return;
     await DatabaseService.instance.deleteChallenge(challenge);
-    setState(() {});
   }
 
   String _progressLabel(Challenge c, double progress) {
@@ -66,8 +62,11 @@ class _ChallengesScreenState extends State<ChallengesScreen>
 
   String _daysLeftLabel(Challenge c) {
     final bounds = c.periodBounds(DateTime.now());
-    final left = bounds.end.difference(DateTime.now()).inDays;
-    return left == 0 ? 'ends today' : '$left days left';
+    return switch (bounds.end.difference(DateTime.now()).inDays) {
+      0 => 'ends today',
+      1 => '1 day left',
+      final days => '$days days left',
+    };
   }
 
   @override
@@ -143,15 +142,19 @@ class _ChallengesScreenState extends State<ChallengesScreen>
                           color: done ? Colors.amber : c.activityType?.color,
                         ),
                         const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(_progressLabel(c, progress)),
-                            Text(
-                              '${c.timeframe.label} · ${_daysLeftLabel(c)}',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            spacing: 16,
+                            children: [
+                              Text(_progressLabel(c, progress)),
+                              Text(
+                                '${c.timeframe.label} · ${_daysLeftLabel(c)}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),

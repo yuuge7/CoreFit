@@ -5,6 +5,8 @@ import 'package:corefit/models/activity_type.dart';
 import 'package:corefit/models/challenge.dart';
 import 'package:corefit/models/gear.dart';
 import 'package:corefit/models/track_point.dart';
+import 'package:corefit/utils/dates.dart';
+import 'package:corefit/utils/format.dart';
 import 'package:corefit/utils/geo.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -118,7 +120,7 @@ void main() {
         title: 'Morning hike',
         description: 'Foggy',
         perceivedExertion: 7,
-        gearId: 'boots-1',
+        gearIds: ['boots-1', 'poles-1'],
       );
       activity.recalculateStats();
 
@@ -131,7 +133,7 @@ void main() {
       expect(restored.title, 'Morning hike');
       expect(restored.description, 'Foggy');
       expect(restored.perceivedExertion, 7);
-      expect(restored.gearId, 'boots-1');
+      expect(restored.gearIds, ['boots-1', 'poles-1']);
       expect(restored.segments.single.points.single.elevation, 800);
       expect(restored.movingTimeSeconds, activity.movingTimeSeconds);
     });
@@ -213,6 +215,85 @@ void main() {
       expect(restoredGear.appliesTo(ActivityType.hiking), isTrue);
       expect(restoredGear.appliesTo(ActivityType.cycling), isFalse);
     });
+  });
+
+  group('Gear on activities', () {
+    final legacy = {
+      'id': 'old',
+      'type': 'walking',
+      'startTime': 0,
+      'distanceMeters': 1.0,
+      'movingTimeSeconds': 1,
+      'elapsedTimeSeconds': 1,
+      'elevationGainMeters': 0.0,
+      'title': 'Old walk',
+    };
+
+    test('records with a single gearId still load', () {
+      final json = {...legacy, 'gearId': 'boots'};
+      expect(Activity.fromJson(json).gearIds, ['boots']);
+      expect(ActivitySummary.fromJson(json).gearIds, ['boots']);
+    });
+
+    test('records without gear load as an empty list', () {
+      expect(Activity.fromJson(legacy).gearIds, isEmpty);
+      expect(ActivitySummary.fromJson(legacy).gearIds, isEmpty);
+    });
+
+    test('duplicates are dropped so distance is not counted twice', () {
+      final json = {
+        ...legacy,
+        'gearIds': ['pack-1', 'pack-2', 'pack-1'],
+      };
+      expect(Activity.fromJson(json).gearIds, ['pack-1', 'pack-2']);
+    });
+
+    test('the summary carries every item', () {
+      final activity = Activity.fromJson(legacy)..gearIds = ['pack-1', 'pack-2'];
+      final summary = ActivitySummary.fromJson(activity.toSummary().toJson());
+      expect(summary.gearIds, ['pack-1', 'pack-2']);
+    });
+  });
+
+  group('Formatting', () {
+    test('pace never shows 60 seconds', () {
+      expect(Fmt.pace(299.7), '5:00 /km');
+      expect(Fmt.pace(332), '5:32 /km');
+    });
+
+    test('distance switches to km before showing 1000 m', () {
+      expect(Fmt.distance(999.6), '1.00 km');
+      expect(Fmt.distance(999.4), '999 m');
+    });
+  });
+
+  test('moving time does not lose a fraction at every pause', () {
+    final start = DateTime.utc(2026);
+    final activity = Activity(
+      id: 'a5',
+      type: ActivityType.walking,
+      startTime: start,
+      segments: [
+        for (var i = 0; i < 10; i++)
+          ActivitySegment(
+            startTime: start.add(Duration(minutes: i)),
+            endTime: start.add(Duration(minutes: i, milliseconds: 1900)),
+          ),
+      ],
+    )..recalculateStats();
+    expect(activity.movingTimeSeconds, 19);
+  });
+
+  test('weeks start and end at local midnight all year round', () {
+    // Covers both daylight saving changes in whatever zone this runs in.
+    for (var day = 1; day <= 366; day++) {
+      final date = DateTime(2026, 1, day, 12);
+      final week = weekBounds(date);
+      for (final bound in [week.start, week.end]) {
+        expect((bound.weekday, bound.hour), (DateTime.monday, 0));
+      }
+      expect(date.isBefore(week.start) || !date.isBefore(week.end), isFalse);
+    }
   });
 
   group('Challenge periods and progress', () {

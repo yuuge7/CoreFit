@@ -1,4 +1,5 @@
 import 'activity_type.dart';
+import 'gear.dart';
 
 /// Lightweight projection of an [Activity] without the GPS track.
 ///
@@ -18,7 +19,7 @@ class ActivitySummary {
     required this.elevationGainMeters,
     required this.title,
     this.perceivedExertion,
-    this.gearId,
+    this.gearIds = const [],
   });
 
   final String id;
@@ -32,7 +33,7 @@ class ActivitySummary {
 
   /// 1–10 slider value, if set on the save screen.
   final int? perceivedExertion;
-  final String? gearId;
+  final List<String> gearIds;
 
   /// Average moving speed in m/s.
   double get avgSpeedMps =>
@@ -52,7 +53,7 @@ class ActivitySummary {
         'elevationGainMeters': elevationGainMeters,
         'title': title,
         if (perceivedExertion != null) 'perceivedExertion': perceivedExertion,
-        if (gearId != null) 'gearId': gearId,
+        if (gearIds.isNotEmpty) 'gearIds': gearIds,
       };
 
   factory ActivitySummary.fromJson(Map<String, dynamic> json) =>
@@ -69,6 +70,6 @@ class ActivitySummary {
         elevationGainMeters: (json['elevationGainMeters'] as num).toDouble(),
         title: json['title'] as String,
         perceivedExertion: json['perceivedExertion'] as int?,
-        gearId: json['gearId'] as String?,
+        gearIds: gearIdsFromJson(json),
       );
 }

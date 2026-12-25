@@ -4,7 +4,7 @@ class Fmt {
 
   /// "8.42 km" / "950 m".
   static String distance(double meters) {
-    if (meters >= 1000) return '${(meters / 1000).toStringAsFixed(2)} km';
+    if (meters.round() >= 1000) return '${(meters / 1000).toStringAsFixed(2)} km';
     return '${meters.round()} m';
   }
 
@@ -23,8 +23,10 @@ class Fmt {
     if (secondsPerKm == null || secondsPerKm <= 0 || !secondsPerKm.isFinite) {
       return '--';
     }
-    final m = secondsPerKm ~/ 60;
-    final s = (secondsPerKm % 60).round().toString().padLeft(2, '0');
+    // Round first, so 299.7 s becomes 5:00 and not 4:60.
+    final total = secondsPerKm.round();
+    final m = total ~/ 60;
+    final s = (total % 60).toString().padLeft(2, '0');
     return '$m:$s /km';
   }
 

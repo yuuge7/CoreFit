@@ -6,7 +6,10 @@ import '../services/tracking_service.dart';
 import '../utils/activity_ui.dart';
 import '../utils/format.dart';
 import '../widgets/route_map.dart';
+import '../widgets/stat_row.dart';
 import 'save_activity_screen.dart';
+
+enum _ShortActivityChoice { discard, save }
 
 /// Live recording: map on top, stats + controls below.
 class TrackingScreen extends StatefulWidget {
@@ -20,33 +23,66 @@ class _TrackingScreenState extends State<TrackingScreen> {
   final _mapController = MapController();
   bool _mapReady = false;
 
+  /// Keep the map centered on the current position. Off once the user drags
+  /// the map to look around, back on with the recenter button.
+  bool _following = true;
+
   static const _fallbackCenter = LatLng(45.9432, 24.9668);
+
+  @override
+  void initState() {
+    super.initState();
+    TrackingService.instance.addListener(_follow);
+  }
+
+  @override
+  void dispose() {
+    TrackingService.instance.removeListener(_follow);
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  void _follow() {
+    final last = TrackingService.instance.lastPosition;
+    if (!_mapReady || !_following || last == null) return;
+    _mapController.move(
+      LatLng(last.latitude, last.longitude),
+      _mapController.camera.zoom,
+    );
+  }
 
   Future<void> _finish() async {
     final tracking = TrackingService.instance;
     if (tracking.distanceMeters < 10) {
-      final discard = await showDialog<bool>(
+      final choice = await showDialog<_ShortActivityChoice>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Discard activity?'),
+          title: const Text('Finish activity?'),
           content: const Text('Almost no distance was recorded.'),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(context),
               child: const Text('Keep recording'),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(context, _ShortActivityChoice.discard),
               child: const Text('Discard'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(context, _ShortActivityChoice.save),
+              child: const Text('Save anyway'),
             ),
           ],
         ),
       );
-      if (discard == true) {
+      if (choice == null) return;
+      if (choice == _ShortActivityChoice.discard) {
         await tracking.discard();
         if (mounted) Navigator.of(context).pop();
+        return;
       }
-      return;
     }
 
     final activity = await tracking.finish();
@@ -100,25 +136,20 @@ class _TrackingScreenState extends State<TrackingScreen> {
         builder: (context, _) {
           final activity = tracking.activity;
           final type = activity?.type;
-          final points = tracking.allPoints;
-          final route = [
-            for (final p in points) LatLng(p.latitude, p.longitude),
-          ];
           final last = tracking.lastPosition;
-          final current = last != null
-              ? LatLng(last.latitude, last.longitude)
-              : (route.isNotEmpty ? route.last : null);
-
-          if (_mapReady && current != null && tracking.isRecording) {
-            _mapController.move(current, _mapController.camera.zoom);
-          }
+          final current =
+              last == null ? null : LatLng(last.latitude, last.longitude);
 
           return Scaffold(
             appBar: AppBar(
               title: Text(type?.label ?? 'Recording'),
               backgroundColor: type?.color.withValues(alpha: 0.3),
             ),
-            body: Column(
+            body: Flex(
+              direction:
+                  MediaQuery.orientationOf(context) == Orientation.landscape
+                      ? Axis.horizontal
+                      : Axis.vertical,
               children: [
                 Expanded(
                   flex: 3,
@@ -133,20 +164,22 @@ class _TrackingScreenState extends State<TrackingScreen> {
                           maxZoom: mapMaxZoom,
                           interactionOptions:
                               const InteractionOptions(flags: mapInteractionFlags),
-                          onMapReady: () => _mapReady = true,
+                          onMapReady: () {
+                            _mapReady = true;
+                            _follow();
+                          },
+                          onPositionChanged: (_, hasGesture) {
+                            if (hasGesture && _following) {
+                              setState(() => _following = false);
+                            }
+                          },
                         ),
                         children: [
                           osmTileLayer(),
-                          if (route.length >= 2)
-                            PolylineLayer(
-                              polylines: [
-                                Polyline(
-                                  points: route,
-                                  strokeWidth: 4,
-                                  color: type?.color ?? Colors.deepOrange,
-                                ),
-                              ],
-                            ),
+                          routeLayer(
+                            routeOf(activity),
+                            type?.color ?? Colors.deepOrange,
+                          ),
                           if (current != null)
                             MarkerLayer(
                               markers: [
@@ -164,6 +197,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                                 ),
                               ],
                             ),
+                          osmAttribution,
                         ],
                       ),
                       Positioned(
@@ -171,12 +205,16 @@ class _TrackingScreenState extends State<TrackingScreen> {
                         right: 8,
                         child: MapZoomControls(
                           controller: _mapController,
+                          recenterTooltip: 'Follow my position',
+                          recenterIcon: _following
+                              ? Icons.my_location
+                              : Icons.location_searching,
                           onRecenter: current == null
                               ? null
-                              : () => _mapController.move(
-                                    current,
-                                    _mapController.camera.zoom,
-                                  ),
+                              : () {
+                                  setState(() => _following = true);
+                                  _follow();
+                                },
                         ),
                       ),
                     ],
@@ -184,8 +222,9 @@ class _TrackingScreenState extends State<TrackingScreen> {
                 ),
                 Expanded(
                   flex: 2,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
+                  child: SafeArea(
+                    top: false,
+                    minimum: const EdgeInsets.all(16),
                     child: Column(
                       children: [
                         if (tracking.isPaused)
@@ -198,18 +237,21 @@ class _TrackingScreenState extends State<TrackingScreen> {
                             child: const Text('PAUSED — GPS off, time not counting'),
                           ),
                         const Spacer(),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            _LiveStat(
+                        StatRow(
+                          valueStyle: Theme.of(context)
+                              .textTheme
+                              .headlineSmall
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                          stats: [
+                            (
                               label: 'Time',
                               value: Fmt.duration(tracking.movingTimeSeconds),
                             ),
-                            _LiveStat(
+                            (
                               label: 'Distance',
                               value: Fmt.distance(tracking.distanceMeters),
                             ),
-                            _LiveStat(
+                            (
                               label: (type?.usesPace ?? true) ? 'Pace' : 'Speed',
                               value: (type?.usesPace ?? true)
                                   ? Fmt.pace(tracking.avgPaceSecondsPerKm)
@@ -232,7 +274,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                             const SizedBox(width: 12),
                             Expanded(
                               child: FilledButton.icon(
-                                style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+                                style: destructiveButtonStyle,
                                 icon: const Icon(Icons.stop),
                                 label: const Text('Finish'),
                                 onPressed: _finish,
@@ -249,29 +291,6 @@ class _TrackingScreenState extends State<TrackingScreen> {
           );
         },
       ),
-    );
-  }
-}
-
-class _LiveStat extends StatelessWidget {
-  const _LiveStat({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(
-          value,
-          style: Theme.of(context)
-              .textTheme
-              .headlineSmall
-              ?.copyWith(fontWeight: FontWeight.bold),
-        ),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-      ],
     );
   }
 }
