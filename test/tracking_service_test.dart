@@ -40,12 +40,12 @@ class _FakeGps extends GeolocatorPlatform {
     return _positions.stream;
   }
 
-  Future<void> fix(double lat, {double? altitude}) async {
+  Future<void> fix(double lat, {double? altitude, double accuracy = 5}) async {
     _positions.add(Position(
       latitude: lat,
       longitude: 26,
       timestamp: DateTime.now(),
-      accuracy: 5,
+      accuracy: accuracy,
       altitude: altitude ?? 0,
       altitudeAccuracy: altitude == null ? 0 : 3,
       heading: 0,
@@ -73,7 +73,11 @@ void main() {
   });
 
   setUp(() => GeolocatorPlatform.instance = gps = _FakeGps());
-  tearDown(tracking.discard);
+  tearDown(() async {
+    await tracking.discard();
+    tracking.clock = DateTime.now;
+    await db.setAutoPauseEnabled(true);
+  });
 
   test('a double tap on START starts one recording', () async {
     final results = await Future.wait([
@@ -121,6 +125,114 @@ void main() {
     await gps.fix(45.002, altitude: 805);
     final activity = (await tracking.finish())!;
     expect(activity.elevationGainMeters, closeTo(5, 0.01));
+  });
+
+  group('auto-pause', () {
+    const metersPerDegree = 111195;
+    late DateTime now;
+    late double meters;
+
+    setUp(() async {
+      now = DateTime.utc(2026, 7, 11, 8);
+      meters = 0;
+      tracking.clock = () => now;
+      await tracking.start(ActivityType.walking);
+      await gps.fix(0);
+    });
+
+    Future<void> fixAfter(int seconds, double to, {double accuracy = 5}) async {
+      now = now.add(Duration(seconds: seconds));
+      meters = to;
+      await gps.fix(to / metersPerDegree, accuracy: accuracy);
+    }
+
+    /// 1.25 m/s with a fix every 5 m, like the real distance filter.
+    Future<void> walk(int distance) async {
+      for (var i = 0; i < distance ~/ 5; i++) {
+        await fixAfter(4, meters + 5);
+      }
+    }
+
+    test('a forgotten pause at a shop does not touch the stats', () async {
+      await walk(200);
+      // Ten minutes inside, with the position drifting around the door.
+      for (var i = 0; i < 20; i++) {
+        await fixAfter(30, 200 + (i.isEven ? 8 : -6), accuracy: 20);
+      }
+      expect(tracking.isAutoPaused, isTrue);
+      expect(tracking.movingTimeSeconds, closeTo(160, 10));
+
+      meters = 200;
+      await walk(200);
+      expect(tracking.isRecording, isTrue);
+      final activity = (await tracking.finish())!;
+      expect(activity.segments, hasLength(2));
+      expect(activity.movingTimeSeconds, closeTo(320, 15));
+      expect(activity.distanceMeters, closeTo(400, 15));
+      expect(activity.elapsedTimeSeconds, greaterThan(900));
+    });
+
+    test('a stop without any fixes loses nothing either', () async {
+      await walk(100);
+      now = now.add(const Duration(minutes: 5));
+      await walk(100);
+      final activity = (await tracking.finish())!;
+      expect(activity.movingTimeSeconds, closeTo(160, 10));
+      expect(activity.distanceMeters, closeTo(200, 10));
+    });
+
+    test('a traffic light is not a stop', () async {
+      await walk(100);
+      now = now.add(const Duration(seconds: 60));
+      await walk(100);
+      final activity = (await tracking.finish())!;
+      expect(activity.segments, hasLength(1));
+      expect(activity.movingTimeSeconds, 220);
+    });
+
+    test('a slow climb is not a stop', () async {
+      for (var i = 0; i < 30; i++) {
+        await fixAfter(16, meters + 5); // ~0.3 m/s
+      }
+      expect(tracking.isRecording, isTrue);
+      expect(tracking.activity!.segments, hasLength(1));
+    });
+
+    test('walking through a tunnel still counts', () async {
+      await walk(100);
+      await fixAfter(240, 400);
+      await walk(50);
+      expect(tracking.isRecording, isTrue);
+      final activity = (await tracking.finish())!;
+      expect(activity.segments, hasLength(1));
+      expect(activity.movingTimeSeconds, 80 + 240 + 40);
+      expect(activity.distanceMeters, closeTo(450, 1));
+    });
+
+    test('one stray fix does not resume', () async {
+      await walk(100);
+      await fixAfter(120, 105);
+      await fixAfter(30, 180);
+      await fixAfter(30, 102);
+      expect(tracking.isAutoPaused, isTrue);
+    });
+
+    test('can be resumed by hand and keeps the GPS running', () async {
+      await walk(100);
+      await fixAfter(120, 102);
+      expect(gps.listeners, 1);
+      await tracking.resume();
+      expect(tracking.isRecording, isTrue);
+      expect(gps.listeners, 1);
+    });
+
+    test('can be switched off', () async {
+      await db.setAutoPauseEnabled(false);
+      await walk(100);
+      await fixAfter(600, 105);
+      expect(tracking.isRecording, isTrue);
+      expect((await tracking.finish())!.movingTimeSeconds, 680);
+    });
   });
 
   test('the draft follows the recording until it is discarded', () async {

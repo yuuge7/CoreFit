@@ -80,6 +80,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         children: [
+          const _SectionHeader('Recording'),
+          SwitchListTile(
+            secondary: const Icon(Icons.motion_photos_paused_outlined),
+            title: const Text('Auto-pause'),
+            subtitle: const Text(
+              'Leaves out stops longer than 90 seconds. '
+              'Turn off for treadmill or indoor workouts.',
+            ),
+            value: db.autoPauseEnabled,
+            onChanged: (on) async {
+              await db.setAutoPauseEnabled(on);
+              if (mounted) setState(() {});
+            },
+          ),
           const _SectionHeader('Ecosystem'),
           SwitchListTile(
             secondary: const Icon(Icons.favorite_outline),

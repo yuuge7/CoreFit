@@ -136,6 +136,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
         builder: (context, _) {
           final activity = tracking.activity;
           final type = activity?.type;
+          final stopped = tracking.isPaused || tracking.isAutoPaused;
           final last = tracking.lastPosition;
           final current =
               last == null ? null : LatLng(last.latitude, last.longitude);
@@ -227,14 +228,18 @@ class _TrackingScreenState extends State<TrackingScreen> {
                     minimum: const EdgeInsets.all(16),
                     child: Column(
                       children: [
-                        if (tracking.isPaused)
+                        if (stopped)
                           Container(
                             padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
                             decoration: BoxDecoration(
                               color: Colors.amber.withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: const Text('PAUSED — GPS off, time not counting'),
+                            child: Text(
+                              tracking.isAutoPaused
+                                  ? 'AUTO-PAUSED — resumes when you move'
+                                  : 'PAUSED — GPS off, time not counting',
+                            ),
                           ),
                         const Spacer(),
                         StatRow(
@@ -264,9 +269,9 @@ class _TrackingScreenState extends State<TrackingScreen> {
                           children: [
                             Expanded(
                               child: FilledButton.tonalIcon(
-                                icon: Icon(tracking.isPaused ? Icons.play_arrow : Icons.pause),
-                                label: Text(tracking.isPaused ? 'Resume' : 'Pause'),
-                                onPressed: () => tracking.isPaused
+                                icon: Icon(stopped ? Icons.play_arrow : Icons.pause),
+                                label: Text(stopped ? 'Resume' : 'Pause'),
+                                onPressed: () => stopped
                                     ? tracking.resume()
                                     : tracking.pause(),
                               ),

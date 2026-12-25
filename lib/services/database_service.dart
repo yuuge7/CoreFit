@@ -207,6 +207,12 @@ class DatabaseService {
   Future<void> setHealthSyncEnabled(bool value) =>
       _settings.put('healthSync', value.toString());
 
+  /// On unless switched off.
+  bool get autoPauseEnabled => _settings.get('autoPause') != 'false';
+
+  Future<void> setAutoPauseEnabled(bool value) =>
+      _settings.put('autoPause', value.toString());
+
   // ------------------------------------------------------------- export/import
 
   /// Serializes the entire database into one JSON-encodable map.

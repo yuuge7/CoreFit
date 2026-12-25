@@ -10,9 +10,20 @@ import '../models/activity_segment.dart';
 import '../models/activity_type.dart';
 import '../models/track_point.dart';
 import '../utils/geo.dart';
+import '../utils/stop_detector.dart';
 import 'database_service.dart';
 
-enum TrackingState { idle, recording, paused }
+enum TrackingState {
+  idle,
+  recording,
+
+  /// Paused by the user: GPS is off until they resume.
+  paused,
+
+  /// Paused because the user stopped moving. GPS stays on to notice them
+  /// leaving, which resumes the recording.
+  autoPaused,
+}
 
 /// Records one activity at a time from the GPS stream.
 ///
@@ -25,6 +36,10 @@ enum TrackingState { idle, recording, paused }
 ///   the service exists only for the duration of the recording.
 /// - Fixes worse than [_maxAccuracyMeters] are dropped, which also prevents
 ///   indoor GPS noise from inflating distance.
+///
+/// Auto-pause: standing still for [StopDetector.stopAfter] ends the segment at
+/// the moment the stop began, so forgetting to pause costs nothing. The next
+/// segment starts where the user walked off.
 ///
 /// The recording lives in memory; a draft is written to disk every
 /// [_draftIntervalSeconds] and on every state change, so the OS (or a swipe
@@ -50,11 +65,24 @@ class TrackingService extends ChangeNotifier {
   // Live-updated stats; reconciled by recalculateStats on pause/finish.
   double _liveDistance = 0;
   TrackPoint? _lastPoint;
+
+  /// The current segment's points with their arrival times.
+  final List<Fix> _fixes = [];
+
+  /// Index in [_fixes] where the stop began; set while auto-paused.
+  int _stopIndex = 0;
+
+  /// Fixes received since auto-pausing.
+  final List<Fix> _fixesSinceStop = [];
+
+  @visibleForTesting
+  DateTime Function() clock = DateTime.now;
   Position? _lastRawPosition;
 
   TrackingState get state => _state;
   bool get isRecording => _state == TrackingState.recording;
   bool get isPaused => _state == TrackingState.paused;
+  bool get isAutoPaused => _state == TrackingState.autoPaused;
   bool get isActive => _state != TrackingState.idle;
 
   Activity? get activity => _activity;
@@ -122,7 +150,7 @@ class TrackingService extends ChangeNotifier {
       _starting = false;
     }
 
-    final now = DateTime.now().toUtc();
+    final now = clock().toUtc();
     _activity = Activity(
       id: _uuid.v4(),
       type: type,
@@ -131,6 +159,7 @@ class TrackingService extends ChangeNotifier {
     );
     _liveDistance = 0;
     _lastPoint = null;
+    _fixes.clear();
     _state = TrackingState.recording;
 
     _subscribe(type);
@@ -164,7 +193,7 @@ class TrackingService extends ChangeNotifier {
 
   void _onPosition(Position position) {
     final activity = _activity;
-    if (activity == null || _state != TrackingState.recording) return;
+    if (activity == null || (!isRecording && !isAutoPaused)) return;
     _lastRawPosition = position;
 
     final accuracy = position.accuracy;
@@ -183,6 +212,15 @@ class TrackingService extends ChangeNotifier {
       accuracy: accuracy,
     );
 
+    final fix = (point: point, at: clock().toUtc());
+    // Checked here as well as on the ticker, which may lag in the background.
+    _autoPauseIfStopped(activity);
+    if (isAutoPaused) {
+      _autoResumeIfLeft(activity, fix);
+      notifyListeners();
+      return;
+    }
+
     final segment = activity.segments.last;
     final last = _lastPoint;
     // Only accumulate distance within the current segment — a fresh segment
@@ -196,8 +234,55 @@ class TrackingService extends ChangeNotifier {
       );
     }
     segment.points.add(point);
+    _fixes.add(fix);
     _lastPoint = point;
     notifyListeners();
+  }
+
+  /// Ends the segment where the stop began, dropping the drift since then.
+  void _autoPauseIfStopped(Activity activity) {
+    if (!isRecording || !DatabaseService.instance.autoPauseEnabled) return;
+    final index = StopDetector.stopIndex(_fixes, clock().toUtc());
+    if (index == null) return;
+
+    _stopIndex = index;
+    _fixesSinceStop.clear();
+    final segment = activity.segments.last;
+    segment.points.length = index + 1;
+    segment.endTime = _fixes[index].at;
+    _state = TrackingState.autoPaused;
+    _reconcileStats();
+    _saveDraft(activity);
+  }
+
+  void _autoResumeIfLeft(Activity activity, Fix fix) {
+    _fixesSinceStop.add(fix);
+    final stop = _fixes[_stopIndex];
+    if (!StopDetector.hasLeft(stop, _fixesSinceStop)) return;
+
+    if (StopDetector.wasSignalGap(stop, _fixesSinceStop)) {
+      // Never stopped: undo the auto-pause and carry on with the segment.
+      final segment = activity.segments.last;
+      _fixes.addAll(_fixesSinceStop);
+      segment.points.addAll(_fixes.skip(_stopIndex + 1).map((f) => f.point));
+      segment.endTime = null;
+    } else {
+      final leaving =
+          _fixesSinceStop.sublist(StopDetector.leaveIndex(_fixesSinceStop));
+      _fixes
+        ..clear()
+        ..addAll(leaving);
+      activity.segments.add(
+        ActivitySegment(
+          startTime: leaving.first.at,
+          points: [for (final f in leaving) f.point],
+        ),
+      );
+    }
+    _lastPoint = fix.point;
+    _state = TrackingState.recording;
+    _reconcileStats();
+    _saveDraft(activity);
   }
 
   /// Closes the current segment and shuts GPS off until resume.
@@ -205,7 +290,7 @@ class TrackingService extends ChangeNotifier {
     if (_state != TrackingState.recording) return;
     // All state changes happen before the first await, so a quick resume or
     // finish can't interleave with a half-done pause.
-    _activity!.segments.last.endTime = DateTime.now().toUtc();
+    _activity!.segments.last.endTime = clock().toUtc();
     _state = TrackingState.paused;
     _stopTicker();
     _reconcileStats();
@@ -214,17 +299,22 @@ class TrackingService extends ChangeNotifier {
     await _unsubscribe();
   }
 
-  /// Opens a new segment and re-subscribes to GPS.
+  /// Opens a new segment and re-subscribes to GPS (which is still on after an
+  /// auto-pause).
   Future<void> resume() async {
     final activity = _activity;
-    if (_state != TrackingState.paused || activity == null) return;
+    if (activity == null || (!isPaused && !isAutoPaused)) return;
+    final gpsOff = isPaused;
     activity.segments.add(
-      ActivitySegment(startTime: DateTime.now().toUtc()),
+      ActivitySegment(startTime: clock().toUtc()),
     );
     _lastPoint = null; // Break the distance chain across the pause gap.
+    _fixes.clear();
     _state = TrackingState.recording;
-    _subscribe(activity.type);
-    _startTicker();
+    if (gpsOff) {
+      _subscribe(activity.type);
+      _startTicker();
+    }
     _saveDraft(activity);
     notifyListeners();
   }
@@ -243,7 +333,7 @@ class TrackingService extends ChangeNotifier {
     final activity = _activity;
     if (activity == null) return null;
 
-    final now = DateTime.now().toUtc();
+    final now = clock().toUtc();
     if (activity.segments.isNotEmpty &&
         activity.segments.last.endTime == null) {
       activity.segments.last.endTime = now;
@@ -297,8 +387,9 @@ class TrackingService extends ChangeNotifier {
   void _startTicker() {
     _ticker = Timer.periodic(const Duration(seconds: 1), (timer) {
       final activity = _activity;
-      if (activity != null && timer.tick % _draftIntervalSeconds == 0) {
-        _saveDraft(activity);
+      if (activity != null) {
+        _autoPauseIfStopped(activity);
+        if (timer.tick % _draftIntervalSeconds == 0) _saveDraft(activity);
       }
       notifyListeners();
     });
